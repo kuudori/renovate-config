@@ -24,8 +24,7 @@ Consumer configuration is merged after the shared preset. Add only genuinely rep
 | Go patch, minor, and pin (non-0.x) | `lgtm`, `approved`, `ok-to-test` | Tide after CI |
 | Go 0.x patch, minor, or pin | `manual-review-required`, `ok-to-test` | Tide after human `/lgtm` and CI |
 | Go major | `manual-review-required`, `ok-to-test` | Tide after human `/lgtm` and CI |
-| Go vulnerability fix on a direct module | Same as the matching Go update type | Same as the equivalent Go update |
-| Go vulnerability fix on an indirect module | `manual-review-required`, `ok-to-test` | Tide after human `/lgtm` and CI |
+| Go vulnerability fix | Same as the matching Go update type | Same as the equivalent Go update |
 | Trusted Red Hat or Konflux Docker patch, minor, or pin (non-0.x) | `lgtm`, `approved`, `ok-to-test` | Tide after CI |
 | Trusted Red Hat or Konflux Docker 0.x patch, minor, or pin | `manual-review-required`, `ok-to-test` | Tide after human `/lgtm` and CI |
 | Third-party Docker patch, minor, or pin | `manual-review-required`, `ok-to-test` | Tide after human `/lgtm` and CI |
@@ -39,7 +38,7 @@ Consumer configuration is merged after the shared preset. Add only genuinely rep
 
 Vulnerability fixes are grouped per repository into one `security fixes` PR for each review tier: `renovate/manual-security-fixes` for fixes that need a human and `renovate/auto-security-fixes` for fixes that the update-type policy auto-approves. A major fix still opens its own `major-` branch. Without the group, Renovate opens one PR per vulnerable module; those PRs all change `go.mod` and `go.sum`, so each merge forces the rest to rebase.
 
-The shared preset creates and updates branches only on Monday between 00:00 and 03:59 UTC (`updateNotScheduled: false`). It disables Go indirect-dependency updates, except for vulnerability fixes, which stay enabled and always need human review. It also applies strict Go-version compatibility filtering and scans `.tekton/**/*.yaml` for Tekton references. Major Go upgrades run `gomodUpdateImportPaths` before `gomodTidy`, so module-path and checksum changes are generated together.
+The shared preset creates and updates branches only on Monday between 00:00 and 03:59 UTC (`updateNotScheduled: false`). It disables Go indirect-dependency updates, including vulnerability fixes on indirect modules, applies strict Go-version compatibility filtering, and scans `.tekton/**/*.yaml` for Tekton references. Major Go upgrades run `gomodUpdateImportPaths` before `gomodTidy`, so module-path and checksum changes are generated together.
 
 Docker Hub `golang` images are held below Go 1.27 (`allowedVersions: "<1.27"`). Red Hat has not published Go 1.27 builder images yet (`ubi9/go-toolset` and the Prow `ocp/builder` images stop at 1.26), so a `golang` 1.27 bump would ship binaries built with a Go version that Prow does not test and Konflux components do not use. Renovate still proposes 1.26 patch releases. Remove the rule once the Red Hat 1.27 images exist (HYPERFLEET-1916).
 
@@ -53,15 +52,12 @@ Renovate automerge is disabled for every rule. The labels express update eligibi
 flowchart TD
     U["Dependency update"] --> D{"Disabled?"}
 
-    D -->|"Go digest, or Go indirect without a vulnerability fix"| N["No PR"]
-    D -->|"No"| V{"Go vulnerability fix on an indirect module?"}
-
-    V -->|"Yes"| H["Human review"]
-    V -->|"No"| T{"Update type"}
+    D -->|"Go indirect or Go digest"| N["No PR"]
+    D -->|"No"| T{"Update type"}
 
     T -->|"digest / pinDigest"| S{"Trusted image source?"}
     S -->|"Yes"| A["Auto-approved"]
-    S -->|"No"| H
+    S -->|"No"| H["Human review"]
 
     T -->|"major"| H
     T -->|"patch / minor / pin"| Z{"Current version is 0.x?"}
@@ -100,7 +96,7 @@ flowchart TD
 
 Non-major flow is sequential: check `0.x` first, then manager type. Go modules skip the trusted-source check. Docker and Tekton non-0.x updates still require a trusted Red Hat/Konflux source to auto-approve. Pre-commit hook updates always need human review, because hook pins are repository-wide gates and a silent bump changes the checks every contributor runs.
 
-A vulnerability fix on an indirect Go module is the one exception to the disable rule: the rule that re-enables it sits after `Disable indirect Go dependency updates`, and Renovate's last matching rule wins. Because `addLabels` merges across matching rules, re-enabling alone would also hand it the `lgtm` and `approved` labels from the non-major Go rule and put it in the `gomod non-major` group, so it would merge without a human inside a mixed PR. The auto-approve rule therefore excludes indirect vulnerability fixes with `$not(isVulnerabilityAlert = true and depType = "indirect")`, and a separate rule gives the fix `manual-review-required` and `ok-to-test` and the `manual-` branch prefix, so it joins the manual security PR and never shares a branch with an auto-approved update. A human still confirms the advisory covers what the module does. Direct dependency fixes keep the update-type policy, because that is the behaviour they had before this exception existed.
+A vulnerability fix follows the same rules as any other update of that module. On a direct Go module it takes the labels of its update type, so a fix for a `0.x` module such as `golang.org/x/net` still needs human review. On an indirect Go module it opens no PR, because indirect updates are disabled; the module moves forward when a direct dependency bump or a manual `go get` raises it.
 
 ## Go module behavior
 
@@ -109,9 +105,9 @@ patch/minor/pin (non-0.x)    → approve
 0.x patch/minor/pin          → human
 major                        → human
 vulnerability fix (direct)   → follows update type
-vulnerability fix (indirect) → human
+vulnerability fix (indirect) → disabled
 vulnerability fixes          → grouped per review tier (auto-/manual-security-fixes)
-indirect                     → disabled (vulnerability fixes excepted)
+indirect                     → disabled
 digest                       → disabled
 Go-incompatible              → filtered out
 import migration             → automatic
